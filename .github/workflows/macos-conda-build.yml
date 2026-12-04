@@ -1,0 +1,50 @@
+name: Build macOS Negotiate Conda packages
+
+on:
+  push:
+    branches: [copilot/macos-conda-3.0.1]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            platform: osx-64
+          - runner: macos-15
+            platform: osx-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      PYTHONNOUSERSITE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: prefix-dev/setup-pixi@v0.11.0
+        with:
+          run-install: false
+      - name: Build and test Python 3.11 through 3.14
+        env:
+          TARGET_PLATFORM: ${{ matrix.platform }}
+        run: |
+          case "$TARGET_PLATFORM:$(uname -m)" in
+            osx-64:x86_64|osx-arm64:arm64) ;;
+            *) echo "Unexpected architecture for $TARGET_PLATFORM" >&2; exit 1 ;;
+          esac
+          pixi exec -c conda-forge --spec 'rattler-build=0.47.1' -- rattler-build build \
+            -c conda-forge --recipe recipes/httpx2-negotiate-sspi \
+            --target-platform "$TARGET_PLATFORM" \
+            --variant python=3.11,3.12,3.13,3.14 \
+            --output-dir build_artifacts --log-style plain --color never
+          for python in 311 312 313 314; do
+            files=(build_artifacts/"$TARGET_PLATFORM"/httpx2-negotiate-sspi-3.0.1-py"$python"*.conda)
+            test "${#files[@]}" -eq 1 && test -f "${files[0]}" || exit 1
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: httpx2-negotiate-sspi-${{ matrix.platform }}
+          path: build_artifacts/${{ matrix.platform }}/*.conda
+          if-no-files-found: error
